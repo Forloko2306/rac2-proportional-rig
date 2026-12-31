@@ -1,0 +1,218 @@
+THE MODELS' .JSON FILE: A GUIDE
+Going Commando - model importer
+
+
+1. THE BASICS
+=============
+
+Every model has its own .json file, in the same folder:
+
+   Models\Robot\Robot.blend
+   Models\Robot\Robot.blend.json   <- this one
+
+If there is none, the first import makes it.
+
+To change a model:
+   1. Close the game.
+   2. Open the .json with Notepad.
+   3. Change a value, then save.
+   4. Start the game. The import runs by itself.
+
+If the change is not there, close the game and start it once more: the import
+may have finished after the game had loaded.
+
+What the import did is written in "Latest import.log".
+
+Lines that start with _ are help. Changing them does nothing.
+
+
+2. WRITING RULES
+================
+
+   - Every line ends with a comma, EXCEPT the last one before } or ].
+   - Numbers use a point: 1.2, not 1,2.
+   - Texts and names go between quotes: "Robot".
+   - true (yes) and false (no) have no quotes.
+   - A setting may appear only once.
+   - Piece names must be copied exactly, capitals included.
+
+If the file has a mistake, the model keeps its version from before and the
+mistake is written in "Latest import.log".
+
+
+3. NAME AND SIZE
+================
+
+The name shown in the game is the name of the model's folder, then the
+outfit's name. To change it, change "label" in "outfits" (see part 6).
+
+"uniform_scale": 1.0
+   The overall size. The shape does not change.
+   1.0 = Ratchet's size, 1.2 = 20 % bigger, 0.8 = 20 % smaller.
+
+"forward_offset": 0.0
+   Moves the model forward (positive) or back (negative). Use small steps:
+   0.2, then 0.4...
+
+
+4. CHANGING THE SHAPE OF THE BODY
+=================================
+
+You need both: "reshape" set to true, and the sizes in "dimensions".
+With "reshape": false, the model keeps its own shape exactly.
+
+"reshape": true,
+"dimensions": {
+  "head": 1.0,
+  "torso": 1.0,
+  "chest": 1.0,
+  "hips": 1.0,
+  "arms": 1.0,
+  "hands": 1.0,
+  "legs": 1.0,
+  "feet": 1.0
+}
+
+   1.0 = as made, 1.2 = 20 % more, 0.9 = 10 % less.
+
+   - Your model may not have all these parts.
+   - chest and hips only go from 0.7 to 1.2. Past that the value is brought
+     back to the limit, or clothes would sink into the body.
+   - To make the whole model bigger, use "uniform_scale" and leave the parts
+     at 1.0: the shape stays exact.
+
+
+5. CLOTHES AND ACCESSORIES
+==========================
+
+"_available_pieces" lists the names of the model's pieces.
+   "worn" = shown by default       "hidden" = hidden by default
+
+"exclude": ["Hat", "Sword"]
+   Takes these pieces off.
+
+"show": ["Jacket"]
+   Adds hidden pieces.
+   For a new model whose clothes are hidden in Blender, the importer puts a
+   top and a bottom here by itself.
+
+"body_under": ["Jacket"]
+   Keeps the body under these clothes, so that it does not poke through.
+   Filled in by itself for the clothes the importer put on.
+
+"pieces": ["Body", "Hair", "Jacket"]
+   Keeps ONLY these pieces. Use it instead of "show".
+
+Nothing to take off or add? Leave the list empty: "exclude": []
+
+A weapon or an object that bends or stays stuck to the hand: put its name in
+"exclude".
+
+
+6. SEVERAL OUTFITS FOR ONE MODEL
+================================
+
+Each outfit becomes a look of its own at the Cosmetics Station.
+
+"outfits": [
+  {
+    "id": "normal",
+    "label": "Normal"
+  },
+  {
+    "id": "no-sword",
+    "label": "No sword",
+    "exclude": ["Sword"]
+  }
+]
+
+   id    = a name of its own, small letters, no space nor accent.
+   label = the name shown in the game, after the model's.
+
+An outfit can have its own "show", "exclude", "pieces",
+"dimensions" and "materials".
+
+
+7. FACE AND HAIR
+================
+
+In Going Commando, the face and the hair of imported models do not move. Up
+Your Arsenal's "animate_face" and "animate_hair" do nothing here.
+
+"straighten_eyes": true
+   Straightens crossed eyes. Already on: set it to false to stop it.
+
+
+8. COLOURS AND TEXTURES
+=======================
+
+At each import, the program writes beside the model the PNG pictures of its
+parts: body, face, eyes, hair, clothes... For example:
+   Robot_Body_Color.png, Robot_Eyes_Color.png, Robot_Hair_Color.png
+It also adds a line for each in "materials".
+Your own pictures and lines are never replaced.
+If the model already has its own PNG files beside it, those are used, without
+a copy. For example: textures/Robot_hood_color.png
+
+Change a colour          : edit the PNG, save, then import again.
+Make a picture again     : delete the PNG, then import again.
+Back to the first colours: delete the "_Color" PNG files.
+Keep a copy before you edit PNG files that came with the model: those cannot
+always be made again.
+
+"write_textures": false
+   Stop writing these pictures. Those already there are still used.
+
+"bake_materials": true
+   Turns Blender's complex materials into PNG pictures. Already on.
+   Set it to false if a colour comes out worse than before.
+
+"texture_size": 1024
+   The largest size of the pictures, from 64 to 16384. Without this setting,
+   pictures keep their size.
+
+"materials": {
+  "Material name": { "texture": "my_picture.png" }
+}
+   Replaces a material's picture. Put the PNG beside the model.
+   The material's name is the one in Blender.
+   You can add "uv" (the name of Blender's UV map) and "alpha":
+   "OPAQUE" (solid), "MASK" (cut out) or "BLEND" (see-through).
+
+"materials": {
+  "Material name": { "texture": null, "color": [0.8, 0.1, 0.1, 1.0] }
+}
+   A plain colour: red, green, blue, opacity, each from 0 to 1.
+
+
+9. SELDOM NEEDED
+================
+
+"front": "-Y"
+   Only if the model faces the wrong way: "+X", "-X", "+Y" or "-Y".
+
+"finger_motion": 1.0
+   From 0 to 1. Lower = the fingers move less.
+
+"keep_outline": true
+   Keeps the outline drawn around the model. It can hide the model.
+
+"disable_modifiers": { "Piece name": ["Modifier name"] }
+   Turns off one of Blender's modifiers for the import.
+
+
+10. ADD, REMOVE, REPAIR
+=======================
+
+Add a model   : make a folder in Models and put the model in it
+   (.blend, .fbx, .glb, .gltf or .obj) with its pictures.
+Remove a model: take its folder out of Models.
+Start again   : delete the .json, it is made again with the default values.
+
+Nothing changed in the game?
+   - Is the file saved?
+   - Read "Latest import.log": its last line says how many models were
+     imported, and how many failed.
+   - Sizes do nothing: is "reshape" set to true?
+   - The first start after a change may be too short for the import to
+     finish. Start the game once more.

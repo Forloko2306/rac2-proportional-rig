@@ -1,0 +1,9 @@
+/build/
+/dist/
+/.sdk/
+__pycache__/
+*.dll
+*.lib
+*.pdb
+Thumbs.db
+.DS_Store

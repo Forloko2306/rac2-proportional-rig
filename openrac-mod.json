@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "id": "rac2-proportional-rig",
+  "name": "Going Commando — Original Proportions",
+  "version": "1.3.14",
+  "description": "Imports original proportions, outfits and textures on Ratchet's animated skeleton, with optional body-size adjustments per model. Accepts Blender, FBX, glTF and OBJ.",
+  "type": "native",
+  "api": "1.42",
+  "games": { "rac2": ["ntsc2"] },
+  "multiplayer": "solo",
+  "hooks": ["rac2.player.update"],
+  "load": { "before": ["rac2-model-swap-framework"] },
+  "plugin": { "windows-x86_64": "lib/windows-x86_64/proportional_rig_1_3_14.dll" }
+}
