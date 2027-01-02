@@ -9,8 +9,8 @@
 2. On the new page, choose **uploading an existing file**.
 3. Drag everything inside the `repository` folder there, folders included, then choose **Commit changes**.
 4. Choose **Releases**, then **Create a new release**.
-5. In **Choose a tag**, type `v1.3.14` and create it.
-6. Drag the two files of the `release` folder there: `rac2-proportional-rig-1.3.14-windows-x86_64.zip` and `SHA256SUMS`. Then choose **Publish release**.
+5. In **Choose a tag**, type `v1.5.6` and create it.
+6. Drag the two files of the `release` folder there: `rac2-proportional-rig-1.5.6-windows-x86_64.zip` and `SHA256SUMS`. Then choose **Publish release**.
 
 Do the release last: the launcher reads the files as they were when the tag was made.
 

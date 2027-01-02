@@ -22,6 +22,8 @@ If the change is not there, close the game and start it once more: the import
 may have finished after the game had loaded.
 
 What the import did is written in "Latest import.log".
+Each model also has a report in the Reports folder, beside Models: its
+skeleton, its weights, its pictures, how it bends, and what to check.
 
 Lines that start with _ are help. Changing them does nothing.
 
@@ -136,8 +138,16 @@ An outfit can have its own "show", "exclude", "pieces",
 7. FACE AND HAIR
 ================
 
-In Going Commando, the face and the hair of imported models do not move. Up
-Your Arsenal's "animate_face" and "animate_hair" do nothing here.
+"animate_face": true
+   The skin blinks, moves its eyes and opens its mouth with Ratchet.
+   The model needs expressions (shape keys) in Blender.
+   On even without this line; set it to false to stop it.
+
+"animate_hair": true
+   The hair moves. The model needs bones in its hair.
+
+"hair_softness": 1.0
+   From 0 to 3. 0.5 = stiffer, 1.0 = normal, 2.0 = softer.
 
 "straighten_eyes": true
    Straightens crossed eyes. Already on: set it to false to stop it.
@@ -167,6 +177,23 @@ always be made again.
    Turns Blender's complex materials into PNG pictures. Already on.
    Set it to false if a colour comes out worse than before.
 
+"force_opaque_textures": false
+   Many Source Filmmaker pictures keep a shine map where others keep
+   transparency. In the game the model would then vanish or be full of holes.
+   false = the clear cases are corrected by themselves (as without this line).
+   true  = no part is see-through. Use it if the model is still invisible.
+   ["Body", "Hood"] = only these materials (their names in Blender).
+   A material with its own "alpha" in "materials" keeps it.
+   Your pictures are never changed: only the copy in the game is.
+
+"bake_details": true
+   The game only reads the colour of a model. This draws the relief (normal
+   map), the occlusion, the metal and the roughness maps into that colour.
+   Files made from now on have it; add the line to an older one.
+   false = plain colours. A number from 0 to 2 sets how strong it is: 0.5 = light.
+   A material that already has a PNG beside the model keeps that PNG as it is:
+   delete its "_Color" PNG to have it made again with the details.
+
 "texture_size": 1024
    The largest size of the pictures, from 64 to 16384. Without this setting,
    pictures keep their size.
@@ -178,6 +205,17 @@ always be made again.
    The material's name is the one in Blender.
    You can add "uv" (the name of Blender's UV map) and "alpha":
    "OPAQUE" (solid), "MASK" (cut out) or "BLEND" (see-through).
+
+"materials": {
+  "Material name": { "texture": "Robot_Body_Color.png", "overlay": "tattoo.png" }
+}
+   Optional. Without "overlay", or with "overlay": "", nothing is added.
+   Lays a second picture over the first one: a tattoo, a logo, a scar... Both
+   files stay as they are, they are put together at each import.
+   The overlay is a PNG with a transparent ground, beside the model, drawn for
+   the same UV layout as the body's picture.
+   Several: "overlay": ["tattoo.png", "scar.png"]. The last one is on top.
+   Keep the other lines the material already has, such as "uv" and "alpha".
 
 "materials": {
   "Material name": { "texture": null, "color": [0.8, 0.1, 0.1, 1.0] }
@@ -207,7 +245,15 @@ always be made again.
 Add a model   : make a folder in Models and put the model in it
    (.blend, .fbx, .glb, .gltf or .obj) with its pictures.
 Remove a model: take its folder out of Models.
+A folder with a .look file holds a look that is already made. It has no
+   .json: delete the folder to take the look out, put it back to have it again.
 Start again   : delete the .json, it is made again with the default values.
+
+The arms or legs bend badly?
+   - Read the model's report. If it says that the skeleton was not recognised,
+     the bones have names the importer does not know. Known names: Source
+     Filmmaker (bip_), ValveBiped, Biped (Bip01), Mixamo, Rigify,
+     Auto-Rig Pro and Unreal Engine.
 
 Nothing changed in the game?
    - Is the file saved?

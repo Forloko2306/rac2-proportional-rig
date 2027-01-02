@@ -13,13 +13,12 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.kdtree import KDTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model_checks
+
 
 # Parts that stay out of the game, whatever the settings say.
 PRIVATE = re.compile(r"genital|futa|penis|vagin|vulva|testic|nipple|anus|dildo|\bdick|\bcock\b|pussy|clitor|\bmy_?ass\b", re.I)
-
-
-# The Going Commando adapter plays Ratchet's own face: it has no eyelids, mouth or hair of another character to move.
-FACE_MOVES = False
 
 
 def open_model(path):
@@ -162,6 +161,10 @@ DIGITS = {"index": 4, "middle": 7, "ring": 10, "pinky": 13, "little": 13, "thumb
 
 
 FINGER = re.compile(r"(?:f|hand)?(index|middle|ring|pinky|little|thumb)(\d+)(?:base)?")
+# What Source and 3ds Max put before a bone's name: bip_, Bip01_, ValveBiped.Bip01_.
+BIPED = re.compile(r"^(?:valvebiped[._ -]*)?bip\d*[ ._-]+")
+BIPED_FINGERS = ("thumb", "index", "middle", "ring", "pinky")
+TWIST = re.compile(r"twist|_roll(?:[_.-]|$)", re.I)
 
 
 def zero_based_fingers(rig):
@@ -276,7 +279,8 @@ def target_joint(name, zero_based=False):
     rigify_spine = re.fullmatch(r"def-spine(?:\.00([1-6]))?", label)
     if rigify_spine:
         return (1, 3, 4, 5, 6, 7, 8)[int(rigify_spine[1] or 0)]
-    label = re.sub(r"^(def[-_.]|mixamorig\d*[:_]?|bip0*1[ ._-]+)", "", label)
+    biped = BIPED.match(label) is not None
+    label = BIPED.sub("", label) if biped else re.sub(r"^(def[-_.]|mixamorig\d*[:_]?)", "", label)
     numbered = re.fullmatch(r"joint[_ .-]?(\d{1,3})", label)
     if numbered:
         number = int(numbered[1])
@@ -290,6 +294,13 @@ def target_joint(name, zero_based=False):
             label = label[:match.start()] + label[match.end():]
             break
     label = re.sub(r"[^a-z0-9]", "", label)
+    if biped:
+        # Source numbers the fingers from the thumb (Finger0, Finger01, Finger02) and its last spine bone is the fourth.
+        digit = re.fullmatch(r"finger([0-4])([0-2]?)", label)
+        if digit and side:
+            finger = BIPED_FINGERS[int(digit[1])]
+            return (73 if side == "l" else 53) + DIGITS[finger] + min(int(digit[2] or 0), 1 if finger == "thumb" else 2)
+        label = {"toe0": "toe", "head1": "head", "spine4": "spine3"}.get(label, label)
     if side:
         arm, leg = (73, 98) if side == "l" else (53, 92)
         label = re.sub(r"^c(?=(?:armtwistoffset|(?:index|middle|ring|pinky|thumb)\d+(?:base)?)$)", "", label)
@@ -308,7 +319,24 @@ def target_joint(name, zero_based=False):
     tail = re.fullmatch(r"tail(\d*)", label)
     if tail:
         return 104 + max(0, min(int(tail[1] or 1) - 1, 6))
-    return SPINE.get(re.sub(r"00(?=\d$)", "", label))
+    return SPINE.get(re.sub(r"0{1,2}(?=[1-9]$)", "", label))
+
+
+def twisted_joint(name):
+    """The joint of a bone that only twists a limb, such as bip_lowerArm_r_twist2, by the limb it is named after."""
+    if not TWIST.search(name):
+        return None
+    plain = re.sub(r"[_. -]*(?:twist|roll)(?:[_. -]*(?:bone|offset|\d+))*", "", name, flags=re.I)
+    joint = target_joint(plain)
+    return joint if joint is not None and 52 <= joint < 104 else None
+
+
+# What a skeleton needs to carry Ratchet's.
+NEEDED = (1, 8, 53, 54, 73, 74, 92, 93, 98, 99)
+
+
+def recognised(rig):
+    return set(NEEDED) <= set(named_joints(rig, zero_based_fingers(rig)).values())
 
 
 NEXT = {1: 3, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8,
@@ -725,9 +753,15 @@ class RigFit:
                 joint = followed_joint(rig, bone.name, known)
                 if joint:
                     self.groups[bone.name] = joint
+            if bone.name not in named:
+                # A twist bone hung from another limb, or from nothing, goes with the limb it is named after.
+                joint = twisted_joint(bone.name)
+                if joint is not None and model_checks.region(joint) != model_checks.region(self.groups.get(bone.name) or 0):
+                    self.groups[bone.name] = joint
 
+        self.named = named
         self.known = known  # With the joints of the controls, for the bones that have none.
-        self.fitted = all(j in anchors for j in (1, 8, 53, 54, 73, 74, 92, 93, 98, 99))
+        self.fitted = all(j in anchors for j in NEEDED)
         self.anchors = anchors
         self.native = native
         self.frames = {}
@@ -1225,16 +1259,21 @@ def without_lost_pictures(overrides, source):
     return kept
 
 
-def material_parts(meshes, texture_dir, prefix, source, overrides, max_texture, baked, report):
+def material_parts(meshes, textures, prefix, source, overrides, max_texture, baked, report, clear, checks):
     exported = {}
     materials = {}
+    under = {}  # The pictures of the parts that have an overlay, as they are without it.
+    together = {}
 
     def material_info(material):
         label = material.name if material else "Base"
         if label in materials:
             return materials[label]
         override = overrides.get(label, {})
-        color, image, uv_name, alpha, _ = plain_look(material)
+        color, image, uv_name, alpha, texture = plain_look(material)
+        if image and not all(image.size) and "texture" not in override and label not in baked:
+            checks.warn(f"{label}: its picture {image.name!r} is missing from the model. The part keeps a plain colour.")
+            image = None
         own_uv, opaque, one_map = uv_name, False, True
         if label in baked:
             image, uv_name, own_uv, opaque = baked[label]
@@ -1264,11 +1303,24 @@ def material_parts(meshes, texture_dir, prefix, source, overrides, max_texture, 
         mode = override.get("alpha", "MASK" if alpha or color[3] < .999 else "OPAQUE")
         if mode not in {"OPAQUE", "MASK", "BLEND"}:
             raise ValueError(f"Invalid alpha mode for material {label!r}")
-        materials[label] = (color, image, override.get("uv", uv_name), mode)
+        solid = clear.solid(label, image, override.get("uv", uv_name), mode, override.get("alpha"),
+                            model_checks.drives_shine(texture))
+        if solid and label in clear.fixed:
+            mode = "OPAQUE"
+            color = [*color[:3], 1.]
+        if override.get("overlay"):
+            import material_details
+            plain = image
+            image = material_details.laid_over(image, override["overlay"], source, label, checks, together)
+            if image is not plain:
+                under[label] = plain
+        materials[label] = (color, image, override.get("uv", uv_name), mode, solid)
         return materials[label]
 
-    def export_texture(image, tile):
-        key = (image.name, tile)
+    def export_texture(image, tile, solid, folder="textures"):
+        texture_dir = textures.parent / folder
+        texture_dir.mkdir(exist_ok=True)
+        key = (image.name, tile, solid, folder)
         if key in exported:
             return exported[key]
         name = f"{prefix}_{len(exported):03d}.png"
@@ -1292,6 +1344,12 @@ def material_parts(meshes, texture_dir, prefix, source, overrides, max_texture, 
             longest = max(copy.size)
             if max_texture is not None and longest > max_texture:
                 copy.scale(*(max(1, round(edge * max_texture / longest)) for edge in copy.size))
+            values = model_checks.raw_pixels(copy) if solid else None
+            if values is not None and values[..., 3].min() < .999:
+                # The game would cut holes where the picture is transparent: only its colours are kept.
+                model_checks.write_rgb(texture_dir / name, values)
+                exported[key] = f"../{folder}/{name}"
+                return exported[key]
             original = packed.data if tile is None and packed else packed.packed_file.data if packed else None
             if original is None and filename:
                 original_path = Path(bpy.path.abspath(filename, library=image.library))
@@ -1307,7 +1365,7 @@ def material_parts(meshes, texture_dir, prefix, source, overrides, max_texture, 
             bpy.data.images.remove(copy)
             if tile_source:
                 tile_source.unlink()
-        exported[key] = "../textures/" + name
+        exported[key] = f"../{folder}/{name}"
         return exported[key]
 
     for mesh, positions, weights, source_normals in meshes:
@@ -1323,7 +1381,9 @@ def material_parts(meshes, texture_dir, prefix, source, overrides, max_texture, 
         for tri in mesh.loop_triangles:
             mat = tri.material_index
             material = mesh.materials[mat] if mat < len(mesh.materials) else None
-            color, image, uv_name, alpha = material_info(material)
+            if material and PRIVATE.search(material.name):
+                continue
+            color, image, uv_name, alpha, solid = material_info(material)
             coords_source = mesh.uv_layers.get(uv_name) if uv_name else uv
             if uv_name and coords_source is None:
                 raise ValueError(f"UV map {uv_name!r} was not found for material {material.name!r}")
@@ -1341,8 +1401,11 @@ def material_parts(meshes, texture_dir, prefix, source, overrides, max_texture, 
             about["tris"] += 1
             about["own"] &= tile is None
             if part_key not in parts:
-                uri = export_texture(image, tile) if image else None
+                uri = export_texture(image, tile, solid) if image else None
                 about["files"].add(uri)
+                if about["own"] and material and material.name in under:
+                    # Its picture is given to the owner of the model without the overlay, or it would be laid on twice.
+                    about["plain"] = export_texture(under[material.name], None, solid, "without-overlay")
                 about["maps"].add(coords_source.name if coords_source else None)
                 pbr = {"baseColorFactor": color, "metallicFactor": 0., "roughnessFactor": 1.}
                 gltf_material = {"name": material.name if material else "Base", "pbrMetallicRoughness": pbr,
@@ -1441,13 +1504,18 @@ def convert(args):
     skinned = {obj: rig if not hung[obj][1] else None for obj, rig in skinned.items()}
     rigs = {obj: skinned[obj] or hung[obj][0] for obj in objects}
     armatures = tuple(dict.fromkeys(rig for rig in rigs.values() if rig is not None))
+    # A skeleton whose names say nothing is no help: the model is then placed by its shape, like one without any.
+    known_rig = any(recognised(rig) for rig in armatures)
+    checks = model_checks.Report(args.source, selection.get("id"))
     for rig in armatures:
         rig.data.pose_position = "REST"
     bpy.context.view_layer.update()
     graph = bpy.context.evaluated_depsgraph_get()
     turn = choose_rotation(options.get("front"), armatures)
     ref_cloud = [Vector(p) for part in reference.prims() for p in part["attrs"]["POSITION"][0]]
-    if options.get("front") is None and not armatures:
+    sided = any({53, 73} <= joints or {92, 98} <= joints for rig in armatures
+                for joints in [{target_joint(bone.name) for bone in rig.data.bones}])
+    if options.get("front") is None and not known_rig and not sided:
         # No skeleton tells which way the model faces: try the four quarter turns.
         raw = [evaluated.matrix_world @ v.co for obj in objects
                for evaluated in (obj.evaluated_get(graph),) if evaluated.type == "MESH"
@@ -1486,7 +1554,7 @@ def convert(args):
             meshes.append((mesh, positions, obj, normals))
     moves = {}
     # A face that has its expressions moves, unless the settings say otherwise.
-    if FACE_MOVES and options.get("animate_face", True) is True and preserve:
+    if options.get("animate_face", True) is True and preserve:
         import skin_motion
         moves = skin_motion.displacements([obj for _, _, obj, _ in meshes], {obj: len(mesh.vertices) for mesh, _, obj, _ in meshes})
     baked = {}
@@ -1515,13 +1583,14 @@ def convert(args):
     scale = (crown - floor) / (shared_height if shared_height and shared_height > 1e-6 else height)
     side_center = (min(p.y for p in points) + max(p.y for p in points)) * .5
     depth_center = (min(p.x for p in points) + max(p.x for p in points)) * .5
+    hip = None
     if options.get("center_on_hips", preserve):
         hip = next(((turn @ (rig.matrix_world @ bone.head_local)) for rig in armatures
                     for bone in rig.data.bones if bone.use_deform and target_joint(bone.name) == 1), None)
         if hip is not None:
             depth_center, side_center = hip.x, hip.y
     target = Vector((0, 0, 0))
-    if not armatures:
+    if not known_rig and hip is None:
         # A model without its own skeleton takes its skin from Ratchet's mesh, so its legs
         # must stand where Ratchet's legs stand. The whole-model box is thrown off by the
         # tail, snout or hat; the shins (8 to 25 % of the height) are not.
@@ -1562,7 +1631,7 @@ def convert(args):
                default=None)
     pivots = source_pivots(main, reference.skeleton_parents()) if preserve and main else None
     fitted_rig = False
-    if pivots is None and preserve and not armatures and options.get("fit_skeleton", True):
+    if pivots is None and preserve and options.get("fit_skeleton", True):
         # Without a skeleton, measure the body and move Ratchet's joints to its own
         # crotch, knees, shoulders and arm line, so it bends where the model bends.
         body, body_tris = [], []
@@ -1601,12 +1670,12 @@ def convert(args):
                     main.groups[bone.name] = joint
         lone_bones(rig, main.groups, [(positions, obj) for _, positions, obj, _ in meshes if rigs[obj] is rig])
     eyes = []
-    if main and pivots and FACE_MOVES and options.get("animate_face", True) is True:
+    if main and pivots and options.get("animate_face", True) is True:
         import skin_motion
         rig = next(rig for rig, fit in fits.items() if fit is main)
         eyes = skin_motion.eyes_of(main.groups, meshes, rig, rigs, normalize_rotated,
                                     lambda p: normalize_rotated(turn @ p))
-    if main and pivots and FACE_MOVES and options.get("animate_hair", False) is True:
+    if main and pivots and options.get("animate_hair", False) is True:
         import skin_motion
         rig = next(rig for rig, fit in fits.items() if fit is main)
         locks = skin_motion.locks_of(rig, main.groups, [obj for _, _, obj, _ in meshes], rigs)
@@ -1629,11 +1698,22 @@ def convert(args):
         print("Eyes: up to " + ", ".join(f"{math.degrees(aside):.0f}/{math.degrees(up):.0f}" for *_, aside, up in eyes)
               + " degrees aside/up.", flush=True)
     fallback = reference_transfer(reference, pivots)
+    checks.title("Skeleton")
+    if not armatures:
+        checks.add("None: the model is attached by its shape, which needs a T-pose.")
+    for rig, fit in fits.items():
+        model_checks.describe_skeleton(checks, rig, fit, fit.named,
+                                       held_weights(rig, [obj for _, _, obj, _ in meshes if rigs[obj] is rig]), main is None)
+    if main is None and preserve:
+        checks.add("Ratchet's skeleton was fitted to the shape of the model." if fitted_rig else
+                   "The body could not be measured (it needs a T-pose): Ratchet's own skeleton is kept.")
     boot_height = options.get("rigid_boot_height")
     if boot_height is not None and (not math.isfinite(boot_height) or not floor < boot_height < crown):
         raise ValueError("rigid_boot_height must be between the ground and crown in game units")
     result, faces = [], {}
-    fitted = transferred = 0
+    fitted = transferred = mended = 0
+    by_shape = {}  # Of each mesh: the points that took their weights from the shape of Ratchet's body.
+    names_of = {}
     areas, centers = {area: [] for area in AREAS}, {}  # Of each mesh, by point: how much each half of an area holds it.
     area_rigs = {rig: {area: area_bones(rig, wanted) for area, wanted in AREAS.items()} for rig in armatures}
     for mesh, points, obj, normals in meshes:
@@ -1689,14 +1769,42 @@ def convert(args):
                     if kept and len(kept) < sum(1 for w in amounts if w > 0):
                         joints, amounts = top_weights(kept)
                 transferred += 1
+                by_shape.setdefault(len(result), []).append(len(skin))
             skin.append((joints, amounts))
             positions.append(point)
         for what in (1, 2):
             if (what, obj) in moves:
                 faces.setdefault(what, []).append((len(result), moves[(what, obj)]))
         result.append((mesh, positions, skin, normals))
+        names_of[len(result) - 1] = obj.name
         for area in AREAS:
             areas[area].append(holds[area])
+    body = model_checks.Body(pivots or native, crown - floor)
+    checks.title("Weights")
+    total = max(1, fitted + transferred)
+    checks.add(f"{fitted} points ({fitted / total:.1%}) keep the model's own weights, {transferred} ({transferred / total:.1%}) "
+               "take them from the nearest part of the body.")
+    if main and transferred > .02 * total:
+        checks.warn(f"{transferred / total:.0%} of the points have no weight of their own in: "
+                    + checks.some(ascii(names_of[n])[1:-1] for n in by_shape) + ".")
+    for n, (_, positions, skin, _) in enumerate(result):
+        # A point near an arm must not follow the head because Ratchet's ears are there.
+        chosen = by_shape.get(n, [])
+        if chosen and not model_checks.LOOSE.search(names_of[n]):
+            for i, _, _, joint, along in body.wrong([positions[v] for v in chosen], [skin[v] for v in chosen], 1.5, .04):
+                skin[chosen[i]] = top_weights(body.own(joint, along))
+                mended += 1
+        if len(chosen) < len(skin) and not model_checks.LOOSE.search(names_of[n]):
+            taken = set(chosen)
+            own = [v for v in range(len(skin)) if v not in taken]
+            pairs = {}
+            for i, holder, close, *_ in body.wrong([positions[v] for v in own], [skin[v] for v in own], 2.5, .1):
+                pairs[(holder, close)] = pairs.get((holder, close), 0) + 1
+            for (holder, close), count in pairs.items():
+                if count > max(20, .002 * len(skin)):
+                    checks.warn(f"{ascii(names_of[n])[1:-1]}: {count} points near the {close} are held by the {holder} in the model itself.")
+    if mended:
+        checks.add(f"{mended} points that would have followed the wrong limb were given back to the nearest one.")
     if faces and pivots:
         import numpy
         free = list(skin_motion.FACE)
@@ -1854,6 +1962,15 @@ def convert(args):
         result = [(mesh, points, [blend_finger_weights(skin, finger_motion) for skin in skins], normals)
                   for mesh, points, skins, normals in result]
 
+    checks.title("Bending")
+    if pivots or native:
+        pulled, every = model_checks.stretch(result, pivots or native, reference.skeleton_parents())
+        count = sum(pulled.values())
+        checks.add(f"Test pose (arms, elbows, legs, knees and head turned): {count} of {every} edges are pulled apart ({count / max(1, every):.2%}).")
+        for limbs, number in sorted(pulled.items(), key=lambda item: -item[1])[:5]:
+            text = f"{number} between {limbs[0]} and {limbs[1]}" if limbs[0] != limbs[1] else f"{number} inside {limbs[0]}"
+            (checks.warn if number > max(30, .003 * every) else checks.add)("Edges pulled apart: " + text + ".")
+
     (args.output / "textures").mkdir(parents=True, exist_ok=True)
     (args.output / "mobys").mkdir(exist_ok=True)
     overrides = dict(options.get("materials", {}))
@@ -1864,8 +1981,47 @@ def convert(args):
     if max_texture is not None and (not isinstance(max_texture, int) or not 64 <= max_texture <= 16384):
         raise ValueError("Texture size must be between 64 and 16384")
     print(f"Outfit {selection.get('id', 'default')}: " + ", ".join(obj.name for obj in objects), flush=True)
+    checks.title("Materials")
+    used = {material for mesh, *_ in result for material in mesh.materials if material}
+    lost = sorted({node.image.name for material in used if material.node_tree for node in material.node_tree.nodes
+                   if node.type == "TEX_IMAGE" and node.image and not all(node.image.size)})
+    if lost:
+        checks.warn("Pictures missing from the model: " + checks.some(lost) + ".")
+    strength = options.get("bake_details", False)
+    if isinstance(strength, bool):
+        strength = float(strength)
+    if not isinstance(strength, (int, float)) or not 0 <= strength <= 2:
+        raise ValueError("bake_details is true, false or a number from 0 to 2")
+    if strength:
+        import material_details
+        try:
+            baked |= material_details.apply(sorted(used, key=lambda material: material.name), plain_look, baked, overrides, strength, checks)
+        except Exception as error:
+            checks.warn(f"The details could not be drawn into the colours: {error}")
+    else:
+        checks.add('Relief, occlusion, metal and roughness maps are left out: the game does not read them. '
+                   '"bake_details": true draws them into the colour.')
+    clear = model_checks.Transparency(options.get("force_opaque_textures"))
+    for material in used:
+        own = overrides.get(material.name, {}).get("texture")
+        image = baked[material.name][0] if material.name in baked else plain_look(material)[1]
+        clear.images[material.name] = own or (image.name if image else None)
+    for mesh, *_ in result:
+        mesh.calc_loop_triangles()
+    clear.measure([(mesh, points) for mesh, points, _, _ in result])
     parts = list(material_parts(result, args.output / "textures", args.texture_prefix,
-                                args.source, overrides, max_texture, baked, report))
+                                args.source, overrides, max_texture, baked, report, clear, checks))
+    for label, why in clear.fixed.items():
+        checks.add(f"{label}: transparency removed, {why}.")
+        print(f"Transparency removed from {ascii(label)}: {why}.", flush=True)
+    for label, hidden in clear.holes.items():
+        checks.add(f"{label}: transparency kept, {hidden:.0%} of it is hidden.")
+    for note in clear.notes:
+        checks.warn(note)
+    if not clear.fixed and not clear.holes:
+        checks.add("No transparency to correct.")
+    checks.add(f"{len(report)} materials, {len({uri for about in report.values() for uri in about['files'] if uri})} pictures in the game.")
+    checks.write(args.output / "report.txt")
     # The pictures that come from the model itself, for its folder: which parts each one colours, and on which UV map.
     pictures, every = {}, sum(about["tris"] for about in report.values())
     for label, about in report.items():
@@ -1873,7 +2029,7 @@ def convert(args):
         uv = about["uv"] or (next(iter(about["maps"])) if len(about["maps"]) == 1 else None)
         if about["own"] and len(files) == 1 and len(about["files"]) == 1 and None not in about["maps"]:
             entry = ({"uv": uv} if uv and uv != "OpenRAC bake" else {}) | ({"alpha": "OPAQUE"} if about["opaque"] else {})
-            one = pictures.setdefault(files.pop().rsplit("/", 1)[-1], {"materials": {}, "share": 0.})
+            one = pictures.setdefault(about.get("plain", files.pop()).removeprefix("../textures/"), {"materials": {}, "share": 0.})
             one["materials"][label] = entry
             one["share"] += about["tris"] / max(1, every)
             one["made"] = one.get("made", False) or label in baked

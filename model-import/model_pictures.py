@@ -108,7 +108,8 @@ def give_pictures(source, title, found):
                 write(source.parent / name, picture.read_bytes())
                 written.append(name)
         for label, name in lost.items():
-            chosen[label] = {"texture": name} | about["materials"][label]
+            before = chosen[label] if isinstance(chosen.get(label), dict) else {}
+            chosen[label] = {"texture": name} | about["materials"][label] | {k: v for k, v in before.items() if k == "overlay"}
     if written or chosen != options.get("materials", {}):
         options["materials"] = chosen
         write(sidecar, (json.dumps(options, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))

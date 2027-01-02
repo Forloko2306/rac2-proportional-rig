@@ -1,6 +1,6 @@
 # Going Commando — Original Proportions
 
-Imports original proportions, outfits and textures on Ratchet's animated skeleton, with optional body-size adjustments per model. Accepts Blender, FBX, glTF and OBJ.
+Your own characters as looks for Ratchet, with their original proportions, outfits and textures, faces that blink and speak, and hair that can move. Body sizes can be adjusted per model. Accepts Blender, FBX, glTF and OBJ.
 
 For: Going Commando NTSC-U v2.00 (Greatest Hits). Needs OpenRAC 1.2.0 or newer, on Windows x64.
 
@@ -13,7 +13,11 @@ In the OpenRAC launcher, open the game's **Mods** tab, then either:
 
 Then turn the mod on.
 
-Your own characters as looks for Ratchet: `.blend`, `.fbx`, `.glb`, `.gltf` or `.obj`.
+The mod comes without any character: you add your own, as `.blend`, `.fbx`, `.glb`, `.gltf` or `.obj`.
+
+Characters keep their shape in the cutscenes too: in the ship between two planets, and where you play Clank and Ratchet is beside him.
+
+A character made with expressions blinks and opens its mouth with Ratchet. Its hair moves when `animate_hair` is `true` in its `.json` file.
 
 ## What you need
 
@@ -28,7 +32,7 @@ Your own characters as looks for Ratchet: `.blend`, `.fbx`, `.glb`, `.gltf` or `
 4. Start the game. The import runs by itself; the first one can take a few minutes. Start the game once more if the character is not there.
 5. Pick it at the Cosmetics Station.
 
-Each model gets a `.json` file to change its size, its proportions, its clothes and its colours. See `model-import/GUIDE - json file.txt`.
+Each model gets a `.json` file to change its size, its proportions, its clothes and its colours. See `model-import/GUIDE - json file.txt`. The `Reports` folder, beside `Models`, tells how each import went and what to check.
 
 Only use models you are allowed to use, and follow their authors' terms.
 

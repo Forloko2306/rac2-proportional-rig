@@ -18,6 +18,7 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # not there when Python runs isolated
 from model_pictures import PICTURES, WITHOUT_PICTURES, give_pictures
+import ready_looks
 
 
 FORMATS = {".blend", ".fbx", ".glb", ".gltf", ".obj"}
@@ -30,12 +31,12 @@ BLENDER_EXPORT_REVISION = 10
 # Parts that stay out of the game, whatever the settings say.
 PRIVATE = re.compile(r"genital|futa|penis|vagin|vulva|testic|nipple|anus|dildo|\bdick|\bcock\b|pussy|clitor|\bmy_?ass\b", re.I)
 # What a character wears, by the names of the pieces: both halves at once, the top, the bottom, and what goes under.
-WHOLE = re.compile(r"dress|(?:body|swim|jump|cat)?suit(?!case)|leotard|robe\b|overall|kimono|romper", re.I)
-UPPER = re.compile(r"\b(?:top|tops|tank)\b|shirt|blouse|hoodie|sweater|corset|tunic", re.I)
-OUTER = re.compile(r"jacket|coat\b|cardigan|vest\b|\bcape\b", re.I)
-LOWER = re.compile(r"shorts|pants(?!u)|trouser|jeans|skirt|legging|tights", re.I)
-UNDER = re.compile(r"\bbra\b|bikini|panties|panty|thong|underwear|lingerie|briefs", re.I)
-DETAIL = re.compile(r"^acc\b|button|zip|belt|shadow|outline|\bold\b", re.I)
+WHOLE = re.compile(r"dress|(?:body|swim|jump|cat)?suit(?!case)|leotard|robe\b|overall|kimono|romper|combinaison|\btenue compl", re.I)
+UPPER = re.compile(r"\b(?:top|tops|tank)\b|shirt|blouse|hoodie|sweater|corset|tunic|\bhaut\b|chemis|chandail|d[eé]bardeur", re.I)
+OUTER = re.compile(r"jacket|coat\b|cardigan|vest\b|veste\b|manteau|blouson|gilet|\bcape\b", re.I)
+LOWER = re.compile(r"shorts|pants(?!u)|trouser|jeans|skirt|legging|tights|pantalon|\bjupe|collants?\b", re.I)
+UNDER = re.compile(r"\bbra\b|bikini|panties|panty|thong|underwear|lingerie|briefs|soutien|culotte|\bslip\b", re.I)
+DETAIL = re.compile(r"^acc\b|button|zip|belt|bouton|ceinture|sangle|shadow|outline|\bold\b", re.I)
 
 
 def atomic_write(path, data):
@@ -288,6 +289,7 @@ def remove_looks(framework, workdir, archive, slots):
                     path.unlink()
     for slot in slots:
         (workdir / f"look-{slot}.log").unlink(missing_ok=True)
+        (workdir / f"Motion/{slot}.mot").unlink(missing_ok=True)
     print(f"Deleted look(s) {', '.join(map(str, sorted(slots)))} from the game.", flush=True)
 
 
@@ -374,6 +376,31 @@ def trim_backups(backups):
         shutil.rmtree(old)
 
 
+def keep_report(stage, workdir, name):
+    """Puts the report of a model where its owner can read it, and tells what to check."""
+    report = stage / "report.txt"
+    if not report.is_file():
+        return
+    text = report.read_text(encoding="utf-8")
+    folder = workdir / "Reports"
+    folder.mkdir(exist_ok=True)
+    file = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")[:100] or "Model"
+    atomic_write(folder / f"{file}.txt", text.replace("\n", "\r\n").encode("utf-8-sig"))
+    for line in text.split("\n\n")[1].splitlines()[1:]:
+        if re.match(r"  \d+\. ", line):
+            print("  To check: " + line.split(". ", 1)[1], flush=True)
+    report.unlink()
+
+
+def trim_reports(workdir, sources, inbox):
+    """Deletes the reports of models that are gone."""
+    names = tuple(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", source.stem if source.parent == inbox else source.parent.name).strip(" .")[:100]
+                  for source in sources)
+    for report in (workdir / "Reports").glob("*.txt"):
+        if not report.stem.startswith(names or ("\0",)):
+            report.unlink()
+
+
 def sync_archive(framework, archive):
     if not archive or not (archive / "pack.json").is_file():
         return
@@ -414,13 +441,20 @@ def sync_archive(framework, archive):
 
 SETTINGS_TEMPLATE = {
     "_help": ("Settings of this model. uniform_scale: overall size (1.0 = Ratchet's size), the shape stays the same. "
-               "dimensions: size of each part (1.0 = as made, 1.2 = 20 % more), used only with \"reshape\": true; hands, and "
-               "chest or hips from 0.7 to 1.2, can be added when the model has bones for them. "
+               "dimensions: size of each part listed in \"_adjustable_parts\" (1.0 = as made, 1.2 = 20 % more; chest and hips go from 0.7 to 1.2), used only with \"reshape\": true. "
+               "animate_face: the character blinks and opens its mouth with Ratchet, even without this line; false = still face. "
+               "animate_hair: true = its hair moves; hair_softness: 1.0 = normal, 2.0 = softer, 0.5 = stiffer. Both need a model with expressions and hair bones. "
                "forward_offset: moves the model forward (positive) or back (negative), 1.0 = about a tenth of its height. "
                "materials: the PNG picture of each part, beside the model: edit it to change the colour in the game, or delete it to have it made again. write_textures: false = stop writing them. "
-               "Changes are imported the next time the game starts."),
+               "force_opaque_textures: true = no part is see-through, for a model that is invisible or full of holes; false = only the clear cases are corrected. bake_details: true = draws the relief, occlusion and metal maps into the colours, which the game does not do; a number from 0 to 2 sets how much. "
+               "Changes are imported the next time the game starts. The Reports folder, beside Models, tells how each import went."),
     "uniform_scale": 1.0,
     "forward_offset": 0.0,
+    "animate_face": True,
+    "animate_hair": False,
+    "hair_softness": 1.0,
+    "force_opaque_textures": False,
+    "bake_details": True,
     "reshape": False,
     "dimensions": {"torso": 1.0, "arms": 1.0, "legs": 1.0, "feet": 1.0, "head": 1.0},
 }
@@ -436,6 +470,43 @@ def create_settings(sources):
             print(f"Created the settings file {sidecar.name}.", flush=True)
             created.append(source)
     return created
+
+
+PART_NAMES = {"head": "head", "torso": "torso", "chest": "chest", "hips": "hips and buttocks", "arms": "arms", "hands": "hands", "legs": "legs",
+              "feet": "feet"}
+
+
+def describe_parts(source, found, guessed):
+    """Lists in the settings file the parts this very model lets one resize, each with its size."""
+    sidecar = source.with_suffix(source.suffix + ".json")
+    options = settings_of(source)
+    sizes = options.get("dimensions") if isinstance(options.get("dimensions"), dict) else {}
+    after = {part: size for part, size in sizes.items() if part in found or size != 1.0}
+    for part in PART_NAMES:
+        if part in found and part not in after:
+            after[part] = after.get("arms", 1.0) if part == "hands" else 1.0
+    after = {part: after[part] for part in (*PART_NAMES, *after) if part in after}
+    listed = {part: PART_NAMES[part] + (" (approximate: this model has no skeleton)" if guessed else "")
+              for part in PART_NAMES if part in found}
+    updated = {"_help": SETTINGS_TEMPLATE["_help"]}
+    for name, value in options.items():
+        if name in OLD_HELP:
+            continue
+        if name not in ("_help", "_adjustable_parts", "dimensions"):
+            if not name.startswith("_") and "_adjustable_parts" not in updated:
+                updated["_adjustable_parts"] = listed
+            updated[name] = value
+        elif name == "_help":
+            updated["_help"] = SETTINGS_TEMPLATE["_help"]
+        elif name == "dimensions":
+            updated["dimensions"] = after
+    updated.setdefault("_adjustable_parts", listed)
+    updated.setdefault("reshape", False)
+    updated.setdefault("dimensions", after)
+    if json.dumps(updated) != json.dumps(options):
+        save_json(sidecar, updated)
+        return True
+    return False
 
 
 # What earlier versions, in French, called the list of pieces, a piece that is shown, and their help.
@@ -612,7 +683,8 @@ def run(args):
     inbox = args.workdir / "Models"
     inbox.mkdir(parents=True, exist_ok=True)
     ledger = args.workdir / "imports.json"
-    if not ledger.is_file() and not any(p.is_file() and p.suffix.lower() in FORMATS for p in inbox.rglob("*")):
+    if (not ledger.is_file() and not ready_looks.has_looks(args.workdir)
+            and not any(p.is_file() and p.suffix.lower() in FORMATS for p in inbox.rglob("*"))):
         print(f"Copy a Blender, FBX, glTF or OBJ model into {inbox}.")
         return 0
     with import_lock(args.workdir / "import.lock") as acquired:
@@ -633,7 +705,7 @@ def run(args):
     catalogue = args.framework / "imports/catalogue.txt"
     failures = 0
     updated = 0
-    project_folders = {source.parent for source in sources}
+    project_folders = {source.parent for source in sources} | {look.parent for look in inbox.rglob("*.look")}
 
     def sign(source):
         """What a model and the files beside it look like now, without those of a model in a folder inside."""
@@ -706,14 +778,21 @@ def run(args):
                         if slot not in installed:
                             rows.append(["look", f"uai{slot}", str(slot)])
                         plan.append((variant_key, slot, variant))
-                    assets, pictures = [], []
+                    assets, pictures, motions, found, guessed = [], [], {}, set(), False
                     for variant_key, slot, variant in plan:
                         label = look_label(source, inbox, variant.get("label"))
                         print(f"Importing {label} as look {slot}...", flush=True)
                         selector = ["--outfit", variant["id"]] if variant else []
+                        (stage / "motion.bin").unlink(missing_ok=True)
                         convert(command + [str(6000 + slot), f"a{slot}_{signature[:8]}", *selector],
                                 args.workdir / f"look-{slot}.log")
+                        keep_report(stage, args.workdir, (source.stem if source.parent == inbox else source.parent.name)
+                                    + (f" - {variant['id']}" if variant else ""))
                         assets.append((slot, label, import_files(stage, reference, slot)))
+                        motions[slot] = (stage / "motion.bin").read_bytes() if (stage / "motion.bin").is_file() else None
+                        sizes = json.loads((stage / "parts.json").read_text(encoding="utf-8"))
+                        found.update(sizes["parts"])
+                        guessed |= sizes["guessed"]
                         listed = json.loads((stage / "pictures.json").read_text(encoding="utf-8"))
                         pictures += [(stage / "textures" / name, about) for name, about in listed.items()]
                         pending[variant_key] = {"slot": slot}
@@ -724,12 +803,19 @@ def run(args):
                     save_json(ledger, pending)
                     records = pending
                     publish(args.framework, args.workdir / "Backups", before, assets)
+                    for slot, motion in motions.items():
+                        if motion is None:
+                            (args.workdir / f"Motion/{slot}.mot").unlink(missing_ok=True)
+                        else:
+                            atomic_write(args.workdir / f"Motion/{slot}.mot", motion)
                     for name, _, _ in plan:
                         records[name]["digest"] = signature
                         if gives:
                             records[name]["pictures"] = PICTURES
                     save_json(ledger, records)
                     updated += len(assets)
+                    if describe_parts(source, found, guessed):
+                        given.add(source.parent)
                     if gives:
                         given.add(source.parent)
                         try:
@@ -755,8 +841,14 @@ def run(args):
         except (OSError, ValueError) as error:
             failures += 1
             print(f"Could not remove a deleted model: {error}", file=sys.stderr, flush=True)
+        try:
+            failures += ready_looks.sync(args.framework, args.workdir, args.archive)
+        except (OSError, ValueError, KeyError) as error:
+            failures += 1
+            print(f"The looks that are already made could not be checked: {error}", file=sys.stderr, flush=True)
         sync_archive(args.framework, args.archive)
         try:
+            trim_reports(args.workdir, sources, inbox)
             drop_leftovers(args.framework, args.archive)
             share_archive(args.framework, args.archive)
             trim_backups(args.workdir / "Backups")

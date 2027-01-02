@@ -15,13 +15,16 @@
 #endif
 #include <windows.h>
 
+#include "skin-parts.hpp"
+
 namespace automatic_import {
 using LookFlags = std::array<bool, 256>;
 struct Looks {
-    LookFlags all{}, nocturne{};
+    LookFlags all{}, sandals{};
 };
 using Pivots = std::array<std::array<float, 3>, 111>;
 using Rigs = std::array<std::optional<Pivots>, 24>;
+using Motions = std::array<skins::Motion, 24>;
 namespace fs = std::filesystem;
 
 inline fs::path pluginFolder() {
@@ -35,10 +38,18 @@ inline fs::path pluginFolder() {
     return fs::path(path).parent_path().parent_path().parent_path();
 }
 
-inline Looks readLooks(const fs::path& framework) {
+inline Looks readLooks(const fs::path& framework, bool (*sandals)(std::string_view)) {
     Looks looks{};
     std::ifstream catalogue(framework / "imports/catalogue.txt");
     for (std::string line; std::getline(catalogue, line);) {
+        // A look that is already made, from a folder with a .look file (model-import/ready_looks.py).
+        if (line.starts_with("look|u") && !line.starts_with("look|uai")) {
+            const auto at = line.find('|', 6);
+            int ready = 0;
+            if (at != std::string::npos && std::from_chars(line.data() + at + 1, line.data() + line.size(), ready).ec == std::errc{}
+                && ready >= 200 && ready < 232) looks.all[ready] = true;
+            continue;
+        }
         constexpr std::string_view prefix = "look|uai";
         if (!line.starts_with(prefix)) continue;
         constexpr auto start = prefix.size();
@@ -54,7 +65,7 @@ inline Looks readLooks(const fs::path& framework) {
             continue;
         looks.all[slot] = true;
         const std::string_view name = std::string_view(line).substr(line.rfind('|') + 1);
-        looks.nocturne[slot] = name.starts_with("JaneDoe_Nocturne_(U1_26)");
+        looks.sandals[slot] = sandals(name);
     }
     return looks;
 }
@@ -81,6 +92,14 @@ inline Rigs readRigs(const fs::path& framework, const LookFlags& looks) {
         if (valid) rigs[i] = data;
     }
     return rigs;
+}
+
+// What moves on their faces and in their hair.
+inline Motions readMotions(const fs::path& packs, const Rigs& rigs) {
+    Motions motions;
+    for (std::size_t i = 0; i < rigs.size(); ++i)
+        if (rigs[i]) motions[i] = skins::motionOf(packs / "rac2-auto-import/Motion" / (std::to_string(232 + i) + ".mot"));
+    return motions;
 }
 
 enum class Import { NotRun, Finished, StillRunning };
